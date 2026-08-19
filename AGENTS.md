@@ -8,7 +8,10 @@ Este repositorio contiene un plugin de Jellyfin que consulta la API de suscripci
   - `Api/`: cliente de suscripciones y controladores HTTP.
   - `Configuration/`: configuración persistida y página de administración (`configPage.html`).
   - `Models/`: modelos de la respuesta de suscripciones.
-  - `Playback/`: decisión de prerolls e interceptación de reproducción.
+  - `Playback/`: decisión de prerolls, interceptación de reproducción y failover de CDN.
+    - `PlaybackInterceptor`: reemplaza playback para usuarios expirados.
+    - `RetryDetectionService` + `RetryTracker`: detectan short-stops y marcan sesiones inestables (fuerzan transcode).
+    - `MediaSourceFailoverService`: detecta short-stops en items con múltiples MediaSources (típico de streams de Gelato/AIOStreams) y reintenta automáticamente con el siguiente MediaSource disponible. Cachea los MediaSources fallidos con TTL configurable y respeta un máximo de intentos por sesión para evitar bucles.
   - `Providers/`: integración con `IIntroProvider`.
   - `Services/`: sincronización de políticas y compatibilidad con Jellyfin.
   - `Tasks/`: tareas programadas de Jellyfin. Incluye `FixEndDateTask` (workaround para bug de Gelato #149: setea `EndDate=DateCreated` en items con `EndDate=NULL` para que no sean filtrados por `FilterUnreleased`).

@@ -20,6 +20,8 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         Console.WriteLine("EasyMovie: Registering plugin services");
         services.AddMemoryCache();
         services.AddHttpContextAccessor();
+        services.AddSingleton<PluginConfiguration>(provider => Plugin.Instance?.Configuration!);
+        services.AddSingleton<Func<PluginConfiguration?>>(provider => () => provider.GetService<PluginConfiguration>());
         services.AddSingleton<SubscriptionClient>();
         services.AddSingleton<UserPolicyService>();
         services.AddSingleton<IPrerollConfigurationProvider, PrerollConfigurationProvider>();
@@ -28,7 +30,10 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<MediaBrowser.Model.Tasks.IScheduledTask, AutoEnableExpiredUsersTask>();
         services.AddSingleton<MediaBrowser.Model.Tasks.IScheduledTask, LibraryAccessSyncTask>();
         services.AddSingleton<MediaBrowser.Model.Tasks.IScheduledTask, FixEndDateTask>();
+        services.AddSingleton<RetryTracker>();
+        services.AddHostedService<RetryDetectionService>();
         services.AddHostedService<PlaybackInterceptor>();
+        services.AddHostedService<MediaSourceFailoverService>();
         services.AddHostedService<JavaScriptInjectorRegistrationService>();
         Console.WriteLine("EasyMovie: Plugin services registered successfully");
     }
