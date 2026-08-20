@@ -6,6 +6,7 @@ using EasyMovie.Plugin.Configuration;
 using EasyMovie.Plugin.Playback;
 using FluentAssertions;
 using Jellyfin.Database.Implementations.Entities;
+using MediaBrowser.Common;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
@@ -29,6 +30,7 @@ public class MediaSourceFailoverServiceTests
     private readonly Mock<ISessionManager> _sessionManager = new();
     private readonly Mock<IMediaSourceManager> _mediaSourceManager = new();
     private readonly Mock<ILibraryManager> _libraryManager = new();
+    private readonly Mock<IUserManager> _userManager = new();
     private readonly Mock<ITranscodeManager> _transcodeManager = new();
     private readonly ILogger<MediaSourceFailoverService> _logger = new Mock<ILogger<MediaSourceFailoverService>>().Object;
     private readonly PluginConfiguration _config = new()
@@ -46,6 +48,7 @@ public class MediaSourceFailoverServiceTests
             _sessionManager.Object,
             _mediaSourceManager.Object,
             _libraryManager.Object,
+            _userManager.Object,
             _transcodeManager.Object,
             _logger,
             () => _config);
@@ -404,5 +407,172 @@ public class MediaSourceFailoverServiceTests
         _sessionManager.Verify(
             s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    // --- HLS middleware integration tests ---
+
+    private void SetupHlsSession()
+    {
+        var sessionInfo = new SessionInfo(_sessionManager.Object, new Mock<ILogger<SessionInfo>>().Object)
+        {
+            Id = "session-1",
+            DeviceId = DeviceId,
+            UserId = UserId
+        };
+        _sessionManager.Setup(s => s.Sessions).Returns(new List<SessionInfo> { sessionInfo });
+        _sessionManager
+            .Setup(s => s.GetSession(DeviceId, It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(sessionInfo);
+    }
+
+    private void SetupLibraryAndUser()
+    {
+        var item = new Video { Id = ItemId, Name = "Test Episode" };
+        _libraryManager.Setup(l => l.GetItemById(ItemId)).Returns(item);
+        var user = new User("test", "Test", "User") { Id = UserId };
+        _userManager.Setup(u => u.GetUserById(UserId)).Returns(user);
+    }
+
+    [Fact]
+    public async Task HlsFfmpegError_TriggersFailover()
+    {
+        SetupMediaSources("source-1", "source-2");
+        SetupHlsSession();
+        SetupLibraryAndUser();
+
+        var service = CreateService();
+        var ex = new FfmpegException("FFmpeg exited with code 146");
+
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ex);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand("session-1", "session-1", It.Is<PlayRequest>(r => r.MediaSourceId == "source-2"), It.IsAny<CancellationToken>()),
+            Times.Once);
+        service.IsProactiveFailoverTriggered(UserId, DeviceId, ItemId).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HlsFfmpegError_Sigkill_DoesNotFailover()
+    {
+        SetupMediaSources("source-1", "source-2");
+        SetupHlsSession();
+        SetupLibraryAndUser();
+
+        var service = CreateService();
+        var ex = new FfmpegException("FFmpeg exited with code 137");
+
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ex);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task HlsFfmpegError_Success_DoesNotFailover()
+    {
+        SetupMediaSources("source-1", "source-2");
+        SetupHlsSession();
+        SetupLibraryAndUser();
+
+        var service = CreateService();
+        var ex = new FfmpegException("FFmpeg exited with code 0");
+
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ex);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task HlsFfmpegError_NoSession_DoesNotFailover()
+    {
+        SetupMediaSources("source-1", "source-2");
+        SetupLibraryAndUser();
+        _sessionManager.Setup(s => s.Sessions).Returns(new List<SessionInfo>());
+
+        var service = CreateService();
+        var ex = new FfmpegException("FFmpeg exited with code 146");
+
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ex);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task HlsFfmpegError_AlreadyTriggered_DoesNotDuplicateFailover()
+    {
+        SetupMediaSources("source-1", "source-2");
+        SetupHlsSession();
+        SetupLibraryAndUser();
+
+        var service = CreateService();
+        var ex = new FfmpegException("FFmpeg exited with code 146");
+
+        // First call triggers failover
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ex);
+        // Second call (e.g. client retrying segment) should NOT trigger again
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ex);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task HlsFfmpegError_FailoverDisabled_DoesNotFailover()
+    {
+        _config.CdnFailoverEnabled = false;
+        SetupMediaSources("source-1", "source-2");
+        SetupHlsSession();
+        SetupLibraryAndUser();
+
+        var service = CreateService();
+        var ex = new FfmpegException("FFmpeg exited with code 146");
+
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ex);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task HlsHttp500_WithoutException_TriggersFailover()
+    {
+        // Simulates the case where ExceptionMiddleware swallows the
+        // FfmpegException and our middleware only sees StatusCode=500.
+        SetupMediaSources("source-1", "source-2");
+        SetupHlsSession();
+        SetupLibraryAndUser();
+
+        var service = CreateService();
+
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ffmpegException: null);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand("session-1", "session-1", It.Is<PlayRequest>(r => r.MediaSourceId == "source-2"), It.IsAny<CancellationToken>()),
+            Times.Once);
+        service.IsProactiveFailoverTriggered(UserId, DeviceId, ItemId).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HlsHttp500_WithoutException_FailoverDisabled_DoesNotFailover()
+    {
+        _config.CdnFailoverEnabled = false;
+        SetupMediaSources("source-1", "source-2");
+        SetupHlsSession();
+        SetupLibraryAndUser();
+
+        var service = CreateService();
+
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ffmpegException: null);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 }

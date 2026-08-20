@@ -9,6 +9,7 @@ using MediaBrowser.Controller;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Plugins;
 using MediaBrowser.Model.Tasks;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace EasyMovie.Plugin;
@@ -33,8 +34,10 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<RetryTracker>();
         services.AddHostedService<RetryDetectionService>();
         services.AddHostedService<PlaybackInterceptor>();
-        services.AddHostedService<MediaSourceFailoverService>();
+        services.AddSingleton<MediaSourceFailoverService>();
+        services.AddHostedService<MediaSourceFailoverService>(sp => sp.GetRequiredService<MediaSourceFailoverService>());
         services.AddHostedService<JavaScriptInjectorRegistrationService>();
+        services.AddTransient<IStartupFilter, FailoverStartupFilter>();
         Console.WriteLine("EasyMovie: Plugin services registered successfully");
     }
 }

@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using EasyMovie.Plugin.Configuration;
 using Jellyfin.Database.Implementations.Entities;
+using MediaBrowser.Common;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
@@ -27,6 +29,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
     private readonly ISessionManager _sessionManager;
     private readonly IMediaSourceManager _mediaSourceManager;
     private readonly ILibraryManager _libraryManager;
+    private readonly IUserManager _userManager;
     private readonly ITranscodeManager _transcodeManager;
     private readonly ILogger<MediaSourceFailoverService> _logger;
     private readonly Func<PluginConfiguration?> _configProvider;
@@ -70,6 +73,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
         ISessionManager sessionManager,
         IMediaSourceManager mediaSourceManager,
         ILibraryManager libraryManager,
+        IUserManager userManager,
         ITranscodeManager transcodeManager,
         ILogger<MediaSourceFailoverService> logger,
         Func<PluginConfiguration?> configProvider)
@@ -77,6 +81,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
         _sessionManager = sessionManager;
         _mediaSourceManager = mediaSourceManager;
         _libraryManager = libraryManager;
+        _userManager = userManager;
         _transcodeManager = transcodeManager;
         _logger = logger;
         _configProvider = configProvider;
@@ -316,6 +321,108 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
     /// handler directly.
     /// </summary>
     internal Task HandlePlaybackProgressForTestAsync(PlaybackProgressEventArgs e) => HandlePlaybackProgressAsync(e);
+
+    /// <summary>
+    /// Called by <see cref="FailoverMiddleware"/> when an HLS segment
+    /// request fails. This handles the case where FFmpeg fails before the
+    /// client ever starts playback (so <c>PlaybackStart</c> never fires).
+    /// </summary>
+    /// <param name="ffmpegException">
+    /// The captured <see cref="FfmpegException"/>, or <c>null</c> when the
+    /// failure was detected via HTTP 500 (Jellyfin's
+    /// <c>ExceptionMiddleware</c> swallows the exception and sets
+    /// <c>StatusCode=500</c>).
+    /// </param>
+    internal async Task TriggerFailoverFromHlsErrorAsync(Guid itemId, string mediaSourceId, string deviceId, string playSessionId, FfmpegException? ffmpegException)
+    {
+        var config = _configProvider();
+        if (config is null || !config.CdnFailoverEnabled)
+        {
+            return;
+        }
+
+        // When we have the exception, parse the exit code and validate it.
+        // When we only have a 500 status code, skip this check — we already
+        // know the transcode failed.
+        int? exitCode = null;
+        if (ffmpegException is not null)
+        {
+            exitCode = ParseExitCode(ffmpegException.Message);
+            if (exitCode is null || !IsFfmpegFailureExitCode(exitCode.Value))
+            {
+                return;
+            }
+        }
+
+        var item = _libraryManager.GetItemById(itemId);
+        if (item is null)
+        {
+            _logger.LogDebug("HLS failover: item {ItemId} not found", itemId);
+            return;
+        }
+
+        // Find the active session by deviceId to get the user.
+        var session = _sessionManager.Sessions.FirstOrDefault(s =>
+            string.Equals(s.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+        if (session is null)
+        {
+            _logger.LogWarning("HLS failover: no active session for device={DeviceId}", deviceId);
+            return;
+        }
+
+        var userId = session.UserId;
+        if (userId == Guid.Empty)
+        {
+            _logger.LogWarning("HLS failover: session has no user for device={DeviceId}", deviceId);
+            return;
+        }
+
+        var user = _userManager.GetUserById(userId);
+        if (user is null)
+        {
+            _logger.LogWarning("HLS failover: user {UserId} not found", userId);
+            return;
+        }
+
+        var sessionKey = (userId, deviceId, itemId);
+        if (_proactiveFailoverTriggered.ContainsKey(sessionKey))
+        {
+            _logger.LogDebug("HLS failover: already triggered for item={ItemName} device={DeviceId}", item.Name, deviceId);
+            return;
+        }
+
+        if (exitCode is not null)
+        {
+            _logger.LogInformation(
+                "FFmpeg failure detected by HLS middleware: item={ItemName} mediaSource={MediaSourceId} exitCode={ExitCode}",
+                item.Name, mediaSourceId, exitCode);
+        }
+        else
+        {
+            _logger.LogInformation(
+                "HLS segment request failed (HTTP 500): item={ItemName} mediaSource={MediaSourceId}",
+                item.Name, mediaSourceId);
+        }
+
+        _proactiveFailoverTriggered[sessionKey] = true;
+        await TriggerFailoverAsync(item, user, deviceId, mediaSourceId).ConfigureAwait(false);
+    }
+
+    private static int? ParseExitCode(string message)
+    {
+        // FfmpegException message format: "FFmpeg exited with code 146"
+        const string prefix = "FFmpeg exited with code ";
+        if (message.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var codePart = message.Substring(prefix.Length).Trim();
+            if (int.TryParse(codePart, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code))
+            {
+                return code;
+            }
+        }
+
+        return null;
+    }
 
     private async Task TriggerFailoverAsync(BaseItem item, User user, string deviceId, string failedMediaSourceId)
     {
