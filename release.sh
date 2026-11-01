@@ -77,10 +77,11 @@ echo "� CRITICAL: Verificando configuración de seguridad..."
 echo ""
 
 # Verificar plans.json local
+DOTNET="${DOTNET_BIN:-/home/gcachuo/.dotnet/dotnet}"
 if [ -f "/mnt/f/PhpStormProjects/EasyMovie/api/plans.json" ]; then
     echo "📋 Verificando plans.json local..."
     export PLANS_JSON_PATH="/mnt/f/PhpStormProjects/EasyMovie/api/plans.json"
-    dotnet test EasyMovie.Plugin.IntegrationTests --filter "FullyQualifiedName~PlansConfigRegressionTests" --logger "console;verbosity=minimal"
+    "$DOTNET" test EasyMovie.Plugin.IntegrationTests --filter "FullyQualifiedName~PlansConfigRegressionTests" --logger "console;verbosity=minimal"
     
     if [ $? -ne 0 ]; then
         echo ""
@@ -99,7 +100,7 @@ fi
 if [ ! -z "$EASYMOVIE_API_URL" ]; then
     echo ""
     echo "🌐 Verificando API de producción..."
-    dotnet test EasyMovie.Plugin.IntegrationTests --filter "E2E_ProductionAPI_MustNotBeInTestMode" --logger "console;verbosity=minimal"
+    "$DOTNET" test EasyMovie.Plugin.IntegrationTests --filter "E2E_ProductionAPI_MustNotBeInTestMode" --logger "console;verbosity=minimal"
     
     if [ $? -ne 0 ]; then
         echo ""

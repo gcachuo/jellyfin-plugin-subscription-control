@@ -1,10 +1,11 @@
 #!/bin/bash
 
-VERSION="1.0.13.5"
-TARGET_ABI="10.11.11.0"
-BUILD_DIR="EasyMovie.Plugin/bin/Release/net9.0"
+VERSION="1.0.14.0"
+TARGET_ABI="12.0.0.0"
+BUILD_DIR="EasyMovie.Plugin/bin/Release/net10.0"
 PACKAGE_NAME="EasyMovie.Plugin-${VERSION}.zip"
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%S.0000000Z")
+DOTNET="${DOTNET_BIN:-/home/gcachuo/.dotnet/dotnet}"
 
 echo "📦 Packaging EasyMovie Plugin v${VERSION}..."
 
@@ -29,7 +30,7 @@ echo "✅ Version updated to ${VERSION}"
 
 # Build
 echo "🔨 Building..."
-dotnet build -c Release
+"$DOTNET" build -c Release
 if [ $? -ne 0 ]; then
     echo "❌ Build failed"
     exit 1
@@ -42,12 +43,12 @@ echo ""
 echo "🧪 Running tests..."
 echo ""
 echo "Running unit tests..."
-dotnet test EasyMovie.Plugin.Tests --configuration Release --verbosity minimal --no-build
+"$DOTNET" test EasyMovie.Plugin.Tests --configuration Release --verbosity minimal --no-build
 UNIT_TEST_RESULT=$?
 
 echo ""
 echo "Running integration tests..."
-dotnet test EasyMovie.Plugin.IntegrationTests --configuration Release --verbosity minimal --no-build
+"$DOTNET" test EasyMovie.Plugin.IntegrationTests --configuration Release --verbosity minimal --no-build
 INTEGRATION_TEST_RESULT=$?
 
 if [ $UNIT_TEST_RESULT -ne 0 ] || [ $INTEGRATION_TEST_RESULT -ne 0 ]; then
