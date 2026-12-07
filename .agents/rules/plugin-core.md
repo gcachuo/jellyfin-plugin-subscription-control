@@ -5,8 +5,8 @@ globs: "EasyMovie.Plugin/**"
 alwaysApply: false
 ---
 
-- **Target y compilación**: `net9.0`, `Nullable` e `ImplicitUsings` habilitados; mantener APIs nuevas explícitamente anulables y cero warnings.
-- **APIs de Jellyfin**: Usar tipos/extensiones existentes (`Jellyfin.Controller` y `Jellyfin.Model` 10.11.6); no agregar dependencias ni abstraer APIs de Jellyfin sin validar patrón previo.
+- **Target y compilación**: `net10.0`, `Nullable` e `ImplicitUsings` habilitados; mantener APIs nuevas explícitamente anulables y cero warnings.
+- **APIs de Jellyfin**: Usar tipos/extensiones existentes (`Jellyfin.Controller` y `Jellyfin.Model` 12.4.0); no agregar dependencias ni abstraer APIs de Jellyfin sin validar patrón previo.
 - **Inyección de dependencias**: Registrar servicios y tareas programadas en `PluginServiceRegistrator.cs` junto con su prueba correspondiente.
 - **Recursos web**: Declarar nuevos recursos (`configPage.html`, `Web/overlay.js`, etc.) explícitamente como `EmbeddedResource` en `EasyMovie.Plugin.csproj`.
 - **Carpetas excluidas**: No editar `bin/`, `obj/`, ZIPs de release ni archivos de IDE.
