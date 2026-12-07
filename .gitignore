@@ -27,7 +27,7 @@ secrets.json
 *.log
 
 # Agent local state & symlinks
-.agent/
+.agent
 .agents/plans/
 .agents/memory/
 .devin/
