@@ -1,13 +1,13 @@
 {
   "category": "General",
-  "changelog": "🔄 Changes\r\n\r\n- Optimize",
+  "changelog": "🔄 Changes\r\n\r\n- Optimize preroll loading and pre-warm main item media sources for Web and TV apps",
   "description": "Integrates EasyMovie subscription status with Jellyfin playback. Controls media access based on user subscription status and displays subscription-specific preroll videos before content.",
   "guid": "a7a4d4ad-6d45-4dc9-9f5e-8d0a3b4bb21a",
   "name": "EasyMovie Subscription",
   "owner": "gcachuo",
   "targetAbi": "12.0.0.0",
-  "timestamp": "2026-12-07T03:44:09.0000000Z",
-  "version": "1.0.14.0",
+  "timestamp": "2026-12-07T04:07:46.0000000Z",
+  "version": "1.0.14.1",
   "status": "Active",
   "autoUpdate": true,
   "assemblies": []
