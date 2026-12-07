@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -16,16 +15,19 @@ namespace EasyMovie.Plugin.Providers;
 public sealed class SubscriptionIntroProvider : IIntroProvider
 {
     private readonly SubscriptionClient _subscriptionClient;
-    private readonly ILibraryManager _libraryManager;
+    private readonly IPrerollVideoLibraryService _videoLibraryService;
+    private readonly IPrerollMainItemWarmupService _mainItemWarmupService;
     private readonly ILogger<SubscriptionIntroProvider> _logger;
 
     public SubscriptionIntroProvider(
         SubscriptionClient subscriptionClient,
-        ILibraryManager libraryManager,
+        IPrerollVideoLibraryService videoLibraryService,
+        IPrerollMainItemWarmupService mainItemWarmupService,
         ILoggerFactory loggerFactory)
     {
         _subscriptionClient = subscriptionClient;
-        _libraryManager = libraryManager;
+        _videoLibraryService = videoLibraryService;
+        _mainItemWarmupService = mainItemWarmupService;
         _logger = loggerFactory.CreateLogger<SubscriptionIntroProvider>();
     }
 
@@ -42,7 +44,7 @@ public sealed class SubscriptionIntroProvider : IIntroProvider
             return Enumerable.Empty<IntroInfo>();
         }
 
-        if (IsPluginVideo(item.Path, config))
+        if (_videoLibraryService.IsPluginVideo(item.Path, config))
         {
             return Enumerable.Empty<IntroInfo>();
         }
@@ -54,87 +56,34 @@ public sealed class SubscriptionIntroProvider : IIntroProvider
         }
 
         var path = new PrerollVideoSelector().Select(status, config.Videos);
-
         if (string.IsNullOrWhiteSpace(path))
         {
             return Enumerable.Empty<IntroInfo>();
         }
 
-        var introInfo = BuildIntroInfo(path);
-        if (introInfo is null)
-        {
-            return Enumerable.Empty<IntroInfo>();
-        }
-
-        _logger.LogInformation("Queued subscription intro ({Status}) for {Item}", status.Status, item.Name);
-        return new[] { introInfo };
-    }
-
-    private IntroInfo? BuildIntroInfo(string path)
-    {
         if (!File.Exists(path))
         {
             _logger.LogWarning("Intro video not found at {Path}", path);
-            return null;
+            return Enumerable.Empty<IntroInfo>();
         }
 
-        var libraryItem = GetOrCreateLibraryItem(path);
+        var libraryItem = _videoLibraryService.GetOrCreateLibraryItem(path);
         if (libraryItem is null)
         {
             _logger.LogWarning("Intro video is not indexed in Jellyfin library: {Path}", path);
-            return null;
+            return Enumerable.Empty<IntroInfo>();
         }
 
-        return new IntroInfo
-        {
-            Path = libraryItem.Path,
-            ItemId = libraryItem.Id
-        };
-    }
+        _mainItemWarmupService.TriggerWarmUp(item, user);
 
-    private BaseItem? GetOrCreateLibraryItem(string path)
-    {
-        var existing = _libraryManager.FindByPath(path, isFolder: false);
-        if (existing is not null)
+        _logger.LogInformation("Queued subscription intro ({Status}) for {Item}", status.Status, item.Name);
+        return new[]
         {
-            return existing;
-        }
-
-        try
-        {
-            var video = new Video
+            new IntroInfo
             {
-                Id = Guid.NewGuid(),
-                Path = path,
-                Name = Path.GetFileNameWithoutExtension(path),
-                ProviderIds = new Dictionary<string, string>
-                {
-                    { "easymovie.preroll", path }
-                }
-            };
-
-            _libraryManager.CreateItem(video, null);
-            _logger.LogInformation("Indexed intro video in Jellyfin library: {Path}", path);
-            return video;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to index intro video in Jellyfin library: {Path}", path);
-            return null;
-        }
-    }
-
-    private static bool IsPluginVideo(string? path, PluginConfiguration config)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        return string.Equals(path, config.Videos.Active, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, config.Videos.Expiring, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, config.Videos.Expired, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, config.Videos.Courtesy, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, config.Videos.Trial, StringComparison.OrdinalIgnoreCase);
+                Path = libraryItem.Path,
+                ItemId = libraryItem.Id
+            }
+        };
     }
 }

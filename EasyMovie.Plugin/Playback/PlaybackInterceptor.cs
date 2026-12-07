@@ -17,52 +17,20 @@ namespace EasyMovie.Plugin.Playback;
 public sealed class PlaybackInterceptor : IHostedService, IDisposable
 {
     private readonly ISessionManager _sessionManager;
-    private readonly ILibraryManager _libraryManager;
+    private readonly IPrerollVideoLibraryService _videoLibraryService;
     private readonly SubscriptionClient _subscriptionClient;
     private readonly ILogger<PlaybackInterceptor> _logger;
 
     public PlaybackInterceptor(
         ISessionManager sessionManager,
-        ILibraryManager libraryManager,
+        IPrerollVideoLibraryService videoLibraryService,
         SubscriptionClient subscriptionClient,
         ILogger<PlaybackInterceptor> logger)
     {
         _sessionManager = sessionManager;
-        _libraryManager = libraryManager;
+        _videoLibraryService = videoLibraryService;
         _subscriptionClient = subscriptionClient;
         _logger = logger;
-    }
-
-    private BaseItem? GetOrCreateLibraryItem(string path)
-    {
-        var existing = _libraryManager.FindByPath(path, isFolder: false);
-        if (existing is not null)
-        {
-            return existing;
-        }
-
-        try
-        {
-            var video = new Video
-            {
-                Id = Guid.NewGuid(),
-                Path = path,
-                Name = Path.GetFileNameWithoutExtension(path),
-                ProviderIds = new Dictionary<string, string>
-                {
-                    { "easymovie.preroll", path }
-                }
-            };
-
-            _libraryManager.CreateItem(video, null);
-            _logger.LogInformation("Indexed expired video in Jellyfin library: {Path}", path);
-            return video;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to index expired video in Jellyfin library: {Path}", path);
-            return null;
-        }
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -95,7 +63,7 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
             return;
         }
 
-        if (IsPluginVideo(e.Item.Path, config))
+        if (_videoLibraryService.IsPluginVideo(e.Item.Path, config))
         {
             return;
         }
@@ -115,7 +83,7 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
             return;
         }
 
-        var expiredItem = GetOrCreateLibraryItem(expiredPath);
+        var expiredItem = _videoLibraryService.GetOrCreateLibraryItem(expiredPath);
         if (expiredItem is null)
         {
             _logger.LogWarning("Expired video is not indexed in Jellyfin library: {Path}", expiredPath);
@@ -159,19 +127,6 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
         {
             _logger.LogError(ex, "Failed to stop playback for expired user");
         }
-    }
-
-    private static bool IsPluginVideo(string? path, PluginConfiguration config)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-
-        return string.Equals(path, config.Videos.Active, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, config.Videos.Expiring, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, config.Videos.Expired, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(path, config.Videos.Courtesy, StringComparison.OrdinalIgnoreCase);
     }
 
     private string GetSessionId(PlaybackProgressEventArgs e)

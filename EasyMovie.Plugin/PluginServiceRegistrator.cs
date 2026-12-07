@@ -26,6 +26,10 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<SubscriptionClient>();
         services.AddSingleton<UserPolicyService>();
         services.AddSingleton<IPrerollConfigurationProvider, PrerollConfigurationProvider>();
+        services.AddSingleton<PrerollVideoLibraryService>();
+        services.AddSingleton<IPrerollVideoLibraryService>(sp => sp.GetRequiredService<PrerollVideoLibraryService>());
+        services.AddHostedService<PrerollVideoLibraryService>(sp => sp.GetRequiredService<PrerollVideoLibraryService>());
+        services.AddSingleton<IPrerollMainItemWarmupService, PrerollMainItemWarmupService>();
         services.AddSingleton<IIntroProvider, SubscriptionIntroProvider>();
         services.AddSingleton<MediaBrowser.Model.Tasks.IScheduledTask, SubscriptionCacheResetTask>();
         services.AddSingleton<MediaBrowser.Model.Tasks.IScheduledTask, AutoEnableExpiredUsersTask>();

@@ -6,8 +6,6 @@ using System.Threading.Tasks;
 using EasyMovie.Plugin.Configuration;
 using EasyMovie.Plugin.Playback;
 using Jellyfin.Database.Implementations.Entities;
-using MediaBrowser.Common.Api;
-using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -23,6 +21,8 @@ public sealed class EasyMoviePrerollController : ControllerBase
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
     private readonly IPrerollConfigurationProvider _configurationProvider;
+    private readonly IPrerollVideoLibraryService _videoLibraryService;
+    private readonly IPrerollMainItemWarmupService _mainItemWarmupService;
     private readonly ILogger<EasyMoviePrerollController> _logger;
 
     public EasyMoviePrerollController(
@@ -30,18 +30,22 @@ public sealed class EasyMoviePrerollController : ControllerBase
         IUserManager userManager,
         ILibraryManager libraryManager,
         IPrerollConfigurationProvider configurationProvider,
+        IPrerollVideoLibraryService videoLibraryService,
+        IPrerollMainItemWarmupService mainItemWarmupService,
         ILogger<EasyMoviePrerollController> logger)
     {
         _subscriptionClient = subscriptionClient;
         _userManager = userManager;
         _libraryManager = libraryManager;
         _configurationProvider = configurationProvider;
+        _videoLibraryService = videoLibraryService;
+        _mainItemWarmupService = mainItemWarmupService;
         _logger = logger;
     }
 
     [AllowAnonymous]
     [HttpGet("overlay.js")]
-    public IActionResult GetOverlayScript()
+    public IActionResult GetOverlayScript([FromQuery] string? v = null)
     {
         using var stream = typeof(EasyMoviePrerollController).Assembly
             .GetManifestResourceStream("EasyMovie.Plugin.Web.overlay.js");
@@ -49,6 +53,10 @@ public sealed class EasyMoviePrerollController : ControllerBase
         {
             return NotFound();
         }
+
+        Response.Headers.CacheControl = string.IsNullOrWhiteSpace(v)
+            ? "no-cache"
+            : "public, max-age=86400";
 
         using var reader = new StreamReader(stream);
         return Content(reader.ReadToEnd(), "application/javascript");
@@ -75,80 +83,97 @@ public sealed class EasyMoviePrerollController : ControllerBase
             return Ok(PrerollDecisionDto.None);
         }
 
-        if (IsPluginVideo(item.Path, config))
+        if (_videoLibraryService.IsPluginVideo(item.Path, config))
         {
             _logger.LogInformation("Decision: none (plugin video) for {ItemId}", itemId);
             return Ok(PrerollDecisionDto.None);
         }
 
+        var decision = await BuildOverlayDecisionAsync(user, config, cancellationToken).ConfigureAwait(false);
+        if (decision.Strategy == "overlay")
+        {
+            _mainItemWarmupService.TriggerWarmUp(item, user);
+        }
+
+        _logger.LogInformation("Decision: {Strategy} for {ItemId}, user={User}, introItemId={IntroItemId}", decision.Strategy, itemId, user.Username, decision.IntroItemId);
+        return Ok(decision);
+    }
+
+    [Authorize]
+    [HttpGet("Preload")]
+    public async Task<ActionResult<PrerollDecisionDto>> GetPreload(CancellationToken cancellationToken)
+    {
+        var userIdValue = User.FindFirst("Jellyfin-UserId")?.Value;
+        if (!Guid.TryParse(userIdValue, out var userId))
+        {
+            return Unauthorized();
+        }
+
+        var user = _userManager.GetUserById(userId);
+        var config = _configurationProvider.GetConfiguration();
+        if (user is null || config is null)
+        {
+            return Ok(PrerollDecisionDto.None);
+        }
+
+        var decision = await BuildOverlayDecisionAsync(user, config, cancellationToken).ConfigureAwait(false);
+        return Ok(decision);
+    }
+
+    [Authorize]
+    [HttpPost("WarmupMain")]
+    public IActionResult WarmupMain([FromQuery] Guid itemId)
+    {
+        var userIdValue = User.FindFirst("Jellyfin-UserId")?.Value;
+        if (!Guid.TryParse(userIdValue, out var userId))
+        {
+            return Unauthorized();
+        }
+
+        var user = _userManager.GetUserById(userId);
+        var config = _configurationProvider.GetConfiguration();
+        var item = _libraryManager.GetItemById(itemId);
+        if (user is null || config is null || item is null || _videoLibraryService.IsPluginVideo(item.Path, config))
+        {
+            return NoContent();
+        }
+
+        _mainItemWarmupService.TriggerWarmUp(item, user);
+        return NoContent();
+    }
+
+    private async Task<PrerollDecisionDto> BuildOverlayDecisionAsync(
+        User user,
+        PluginConfiguration config,
+        CancellationToken cancellationToken)
+    {
         var status = await _subscriptionClient.GetStatusAsync(user, config, cancellationToken).ConfigureAwait(false);
         if (status.IsExpired)
         {
-            _logger.LogInformation("Decision: none (expired) for {ItemId}, user={User}", itemId, user.Username);
-            return Ok(PrerollDecisionDto.None);
+            return PrerollDecisionDto.None;
         }
 
         var path = new PrerollVideoSelector().Select(status, config.Videos);
         var introItem = string.IsNullOrWhiteSpace(path)
             ? null
-            : GetOrCreateLibraryItem(path);
+            : _videoLibraryService.GetOrCreateLibraryItem(path);
 
-        var strategy = introItem is null ? "none" : "overlay";
-        _logger.LogInformation("Decision: {Strategy} for {ItemId}, user={User}, introItemId={IntroItemId}", strategy, itemId, user.Username, introItem?.Id);
+        if (introItem is null)
+        {
+            return PrerollDecisionDto.None;
+        }
 
-        return Ok(introItem is null
-            ? PrerollDecisionDto.None
-            : new PrerollDecisionDto("overlay", introItem.Id));
+        var ttlSeconds = Math.Max(0, config.CacheDurationMinutes) * 60;
+        var pluginVideoIds = _videoLibraryService.GetIndexedPluginVideoIds(config);
+        return new PrerollDecisionDto("overlay", introItem.Id, ttlSeconds, pluginVideoIds);
     }
 
-    private BaseItem? GetOrCreateLibraryItem(string path)
+    public sealed record PrerollDecisionDto(
+        string Strategy,
+        Guid? IntroItemId,
+        int CacheTtlSeconds = 0,
+        IReadOnlyList<Guid>? PluginVideoIds = null)
     {
-        var existing = _libraryManager.FindByPath(path, isFolder: false);
-        if (existing is not null)
-        {
-            return existing;
-        }
-
-        if (!System.IO.File.Exists(path))
-        {
-            return null;
-        }
-
-        try
-        {
-            var video = new Video
-            {
-                Id = Guid.NewGuid(),
-                Path = path,
-                Name = Path.GetFileNameWithoutExtension(path),
-                ProviderIds = new Dictionary<string, string>
-                {
-                    { "easymovie.preroll", path }
-                }
-            };
-            _libraryManager.CreateItem(video, null);
-            _logger.LogInformation("Indexed overlay intro video in Jellyfin library: {Path}", path);
-            return video;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to index overlay intro video in Jellyfin library: {Path}", path);
-            return null;
-        }
-    }
-
-    private static bool IsPluginVideo(string? path, PluginConfiguration config)
-    {
-        return !string.IsNullOrWhiteSpace(path)
-            && (string.Equals(path, config.Videos.Active, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(path, config.Videos.Expiring, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(path, config.Videos.Expired, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(path, config.Videos.Courtesy, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(path, config.Videos.Trial, StringComparison.OrdinalIgnoreCase));
-    }
-
-    public sealed record PrerollDecisionDto(string Strategy, Guid? IntroItemId)
-    {
-        public static PrerollDecisionDto None { get; } = new("none", null);
+        public static PrerollDecisionDto None { get; } = new("none", null, 0, Array.Empty<Guid>());
     }
 }
