@@ -12,6 +12,6 @@ alwaysApply: false
 - **Carpetas excluidas**: No editar `bin/`, `obj/`, ZIPs de release ni archivos de IDE.
 - **Fail-safe de API**: Ante fallo o respuesta inválida de la API de suscripciones, preservar el acceso del usuario (no bloquear por errores transitorios).
 - **Flujo de expirados**: Bloquear contenido solicitado y entregar el video de expiración configurado de forma independiente.
-- **Prerolls y clientes**: Para activos, próximos a expirar y cortesía, no reemplazar fuente/cola del reproductor; usar overlay web compatible, preroll nativo solo en clientes validados y continuar sin intro en desconocidos. Consultar `docs/PREROLL-RELIABILITY-PLAN.md` antes de modificar prerolls.
+- **Prerolls y clientes**: Para activos, próximos a expirar y cortesía, no reemplazar fuente/cola del reproductor; usar overlay web compatible (`Jellyfin Web`, `Jellyfin for Android` 2.7.x), preroll nativo solo en clientes validados (evitar `Jellyfin Android` 2.6.x cuyo ExoPlayer congela `[MP4 -> HLS/fMP4]`) y continuar sin intro en desconocidos. Consultar `docs/PREROLL-RELIABILITY-PLAN.md` antes de modificar prerolls.
 - **Anti-bucles**: Un intro del plugin nunca recibe otro intro y una sesión no debe recibir prerolls repetidos.
 - **Políticas trial**: Preservar restricciones de usuarios trial y validar acceso a bibliotecas y Live TV (`TrialUserRegressionTests`).
