@@ -32,6 +32,7 @@ public class MediaSourceFailoverServiceTests
     private readonly Mock<ILibraryManager> _libraryManager = new();
     private readonly Mock<IUserManager> _userManager = new();
     private readonly Mock<ITranscodeManager> _transcodeManager = new();
+    private readonly Mock<IPrerollVideoLibraryService> _videoLibraryService = new();
     private readonly ILogger<MediaSourceFailoverService> _logger = new Mock<ILogger<MediaSourceFailoverService>>().Object;
     private readonly PluginConfiguration _config = new()
     {
@@ -51,7 +52,28 @@ public class MediaSourceFailoverServiceTests
             _userManager.Object,
             _transcodeManager.Object,
             _logger,
-            () => _config);
+            () => _config,
+            _videoLibraryService.Object);
+    }
+
+    [Fact]
+    public async Task HandlePlaybackStopped_PluginPrerollVideo_DoesNotFailoverOrRecordFailure()
+    {
+        var service = CreateService();
+        var args = CreateStopEvent(TimeSpan.FromMilliseconds(968).Ticks, "source-preroll");
+        args.Item!.Path = "/media/Preroll/expiring.mp4";
+        _videoLibraryService
+            .Setup(v => v.IsPluginVideo(args.Item.Path, _config))
+            .Returns(true);
+
+        await service.HandlePlaybackStoppedForTestAsync(args);
+
+        _sessionManager.Verify(
+            s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mediaSourceManager.Verify(
+            m => m.GetPlaybackMediaSources(It.IsAny<BaseItem>(), It.IsAny<User>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 
     private static PlaybackStopEventArgs CreateStopEvent(long positionTicks, string? mediaSourceId = null)

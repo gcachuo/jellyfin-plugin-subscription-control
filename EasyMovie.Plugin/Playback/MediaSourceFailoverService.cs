@@ -33,6 +33,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
     private readonly ITranscodeManager _transcodeManager;
     private readonly ILogger<MediaSourceFailoverService> _logger;
     private readonly Func<PluginConfiguration?> _configProvider;
+    private readonly IPrerollVideoLibraryService? _videoLibraryService;
 
     // MediaSources known to have failed for a given (itemId, mediaSourceId).
     // Used to skip them when selecting the next source. Entries expire after
@@ -76,7 +77,8 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
         IUserManager userManager,
         ITranscodeManager transcodeManager,
         ILogger<MediaSourceFailoverService> logger,
-        Func<PluginConfiguration?> configProvider)
+        Func<PluginConfiguration?> configProvider,
+        IPrerollVideoLibraryService? videoLibraryService = null)
     {
         _sessionManager = sessionManager;
         _mediaSourceManager = mediaSourceManager;
@@ -85,6 +87,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
         _transcodeManager = transcodeManager;
         _logger = logger;
         _configProvider = configProvider;
+        _videoLibraryService = videoLibraryService;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -150,6 +153,11 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
 
         var config = _configProvider();
         if (config is null || !config.CdnFailoverEnabled || !config.CdnFailoverDetectFfmpegErrors)
+        {
+            return;
+        }
+
+        if (_videoLibraryService is not null && _videoLibraryService.IsPluginVideo(e.Item.Path, config))
         {
             return;
         }
@@ -225,6 +233,11 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
 
         var config = _configProvider();
         if (config is null || !config.CdnFailoverEnabled)
+        {
+            return;
+        }
+
+        if (_videoLibraryService is not null && _videoLibraryService.IsPluginVideo(e.Item.Path, config))
         {
             return;
         }
