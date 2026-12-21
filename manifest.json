@@ -9,6 +9,15 @@
     "repositoryUrl": "https://github.com/gcachuo/jellyfin-plugin-subscription-control",
     "versions": [
       {
+        "timestamp": "2026-12-21T18:51:41.000Z",
+        "targetAbi": "12.0.0.0",
+        "checksum": "6224738483820179E84EF1798C7A2DDA",
+        "version": "1.0.14.2",
+        "changelog": "🔄 Changes\r\n\r\n- Ignore plugin preroll videos in retry detection and failover",
+        "dependencies": [],
+        "sourceUrl": "https://github.com/gcachuo/jellyfin-plugin-subscription-control/releases/download/v1.0.14.2/EasyMovie.Plugin-1.0.14.2.zip"
+      },
+      {
         "timestamp": "2026-12-07T04:08:21.000Z",
         "targetAbi": "12.0.0.0",
         "checksum": "4A4F817321BB993F6A004E13EF3F80E6",
