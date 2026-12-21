@@ -21,6 +21,7 @@ public sealed class RetryDetectionService : IHostedService, IDisposable
     private readonly RetryTracker _tracker;
     private readonly ILogger<RetryDetectionService> _logger;
     private readonly Func<PluginConfiguration?> _configProvider;
+    private readonly IPrerollVideoLibraryService? _videoLibraryService;
 
     // Tracks the start time of the most recent playback per (userId, deviceId)
     // so we can compute the actual duration when PlaybackStopped fires.
@@ -34,12 +35,14 @@ public sealed class RetryDetectionService : IHostedService, IDisposable
         ISessionManager sessionManager,
         RetryTracker tracker,
         ILogger<RetryDetectionService> logger,
-        Func<PluginConfiguration?> configProvider)
+        Func<PluginConfiguration?> configProvider,
+        IPrerollVideoLibraryService? videoLibraryService = null)
     {
         _sessionManager = sessionManager;
         _tracker = tracker;
         _logger = logger;
         _configProvider = configProvider;
+        _videoLibraryService = videoLibraryService;
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
@@ -100,6 +103,10 @@ public sealed class RetryDetectionService : IHostedService, IDisposable
         var positionSeconds = positionTicks / TimeSpan.TicksPerSecond;
 
         var config = _configProvider();
+        if (config is not null && _videoLibraryService is not null && _videoLibraryService.IsPluginVideo(e.Item.Path, config))
+        {
+            return;
+        }
         var shortStopThreshold = config?.RetryShortStopThresholdSeconds ?? 10;
 
         if (positionSeconds < shortStopThreshold)
