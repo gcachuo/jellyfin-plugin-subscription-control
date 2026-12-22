@@ -6,8 +6,8 @@
   "name": "EasyMovie Subscription",
   "owner": "gcachuo",
   "targetAbi": "12.0.0.0",
-  "timestamp": "2026-12-22T05:48:45.0000000Z",
-  "version": "1.0.14.3",
+  "timestamp": "2026-12-22T22:23:26.0000000Z",
+  "version": "1.0.14.4",
   "status": "Active",
   "autoUpdate": true,
   "assemblies": []
