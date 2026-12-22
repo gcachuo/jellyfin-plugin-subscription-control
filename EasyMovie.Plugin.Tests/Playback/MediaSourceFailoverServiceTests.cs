@@ -597,4 +597,65 @@ public class MediaSourceFailoverServiceTests
             s => s.SendPlayCommand(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<PlayRequest>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
+
+    [Fact]
+    public async Task BudgetExhausted_OnPlaybackStopped_SendsStopCommand()
+    {
+        _config.CdnFailoverMaxAttempts = 1;
+        SetupMediaSources("source-1", "source-2");
+        SetupSession();
+
+        var service = CreateService();
+        await service.HandlePlaybackStoppedForTestAsync(CreateStopEvent(0, "source-1"));
+        await service.HandlePlaybackStoppedForTestAsync(CreateStopEvent(0, "source-2"));
+
+        _sessionManager.Verify(
+            s => s.SendPlaystateCommand(
+                "session-1",
+                "session-1",
+                It.Is<PlaystateRequest>(r => r.Command == PlaystateCommand.Stop),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task BudgetExhausted_OnHlsError_SendsStopCommand()
+    {
+        _config.CdnFailoverMaxAttempts = 0;
+        SetupMediaSources("source-1", "source-2");
+        SetupHlsSession();
+        SetupLibraryAndUser();
+
+        var service = CreateService();
+        await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ffmpegException: null);
+
+        _sessionManager.Verify(
+            s => s.SendPlaystateCommand(
+                "session-1",
+                "session-1",
+                It.Is<PlaystateRequest>(r => r.Command == PlaystateCommand.Stop),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task BudgetExhausted_WhenSessionIsNull_DoesNotThrow()
+    {
+        _config.CdnFailoverMaxAttempts = 0;
+        SetupMediaSources("source-1");
+        _sessionManager
+            .Setup(s => s.GetSession(DeviceId, string.Empty, string.Empty))
+            .Returns((SessionInfo?)null!);
+
+        var service = CreateService();
+        await service.HandlePlaybackStoppedForTestAsync(CreateStopEvent(0, "source-1"));
+
+        _sessionManager.Verify(
+            s => s.SendPlaystateCommand(
+                It.IsAny<string>(),
+                It.IsAny<string>(),
+                It.IsAny<PlaystateRequest>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
 }

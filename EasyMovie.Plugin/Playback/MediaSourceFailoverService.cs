@@ -317,6 +317,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
             _logger.LogWarning(
                 "Failover budget exhausted for item {ItemName}: attempts={Attempts} max={Max}. Stopping failover.",
                 e.Item.Name, attempts, maxAttempts);
+            await StopPlaybackOnBudgetExhaustedAsync(deviceId, e.Item.Name).ConfigureAwait(false);
             return;
         }
 
@@ -453,6 +454,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
             _logger.LogWarning(
                 "Failover budget exhausted for item {ItemName}: attempts={Attempts} max={Max}. Stopping failover.",
                 item.Name, attempts, maxAttempts);
+            await StopPlaybackOnBudgetExhaustedAsync(deviceId, item.Name).ConfigureAwait(false);
             return;
         }
 
@@ -533,6 +535,31 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to send failover PlayCommand for item {ItemName}", item.Name);
+        }
+    }
+
+    private async Task StopPlaybackOnBudgetExhaustedAsync(string deviceId, string itemName)
+    {
+        try
+        {
+            var session = _sessionManager.GetSession(deviceId, string.Empty, string.Empty);
+            if (session is null)
+            {
+                _logger.LogWarning("Could not find active session to stop playback (device={DeviceId}, item={ItemName})", deviceId, itemName);
+                return;
+            }
+
+            var request = new PlaystateRequest
+            {
+                Command = PlaystateCommand.Stop
+            };
+            await _sessionManager
+                .SendPlaystateCommand(session.Id, session.Id, request, CancellationToken.None)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to send Stop command after failover budget exhausted for item {ItemName}", itemName);
         }
     }
 
