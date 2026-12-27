@@ -359,6 +359,61 @@ public class SubscriptionClientTests
         fallback.Error.Should().Contain("timed out");
     }
 
+    [Fact]
+    public async Task GetStatusAsync_ConcurrentCallsWithColdCache_ExecutesSingleHttpRequest()
+    {
+        // Arrange
+        var user = CreateTestUser();
+        var config = new PluginConfiguration
+        {
+            ApiUrl = "http://test.com/api",
+            ApiTimeoutSeconds = 30,
+            CacheDurationMinutes = 0
+        };
+
+        var callCount = 0;
+        var httpMessageHandlerMock = new Mock<HttpMessageHandler>();
+        httpMessageHandlerMock
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Returns(async (HttpRequestMessage _, CancellationToken _) =>
+            {
+                Interlocked.Increment(ref callCount);
+                await Task.Delay(50);
+                return new HttpResponseMessage
+                {
+                    StatusCode = HttpStatusCode.OK,
+                    Content = new StringContent(JsonSerializer.Serialize(new SubscriptionStatus { Status = "active" }))
+                };
+            });
+
+        _httpClientFactoryMock
+            .Setup(x => x.CreateClient(NamedClient.Default))
+            .Returns(() => new HttpClient(httpMessageHandlerMock.Object));
+
+        object? cacheValue = null;
+        _cacheMock
+            .Setup(x => x.TryGetValue(It.IsAny<object>(), out cacheValue))
+            .Returns(false);
+
+        // Act
+        var tasks = new Task<SubscriptionStatus>[10];
+        for (var i = 0; i < tasks.Length; i++)
+        {
+            tasks[i] = _client.GetStatusAsync(user, config, CancellationToken.None);
+        }
+
+        var results = await Task.WhenAll(tasks);
+
+        // Assert
+        callCount.Should().Be(1);
+        results.Should().HaveCount(10);
+        results.Should().OnlyContain(r => r.Status == "active" && !r.FailSafe);
+    }
+
     private static User CreateTestUser()
     {
         return new User("testuser", "Test", "User");

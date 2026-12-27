@@ -17,6 +17,7 @@ namespace EasyMovie.Plugin.Playback;
 
 public sealed class PlaybackInterceptor : IHostedService, IDisposable
 {
+    private static readonly TimeSpan ProgressCheckCooldown = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan ProgressEnforcementCooldown = TimeSpan.FromSeconds(10);
 
     private readonly ISessionManager _sessionManager;
@@ -24,6 +25,7 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
     private readonly SubscriptionClient _subscriptionClient;
     private readonly ILogger<PlaybackInterceptor> _logger;
     private readonly Func<PluginConfiguration?> _configProvider;
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _lastProgressCheckBySession = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _lastEnforcementBySession = new();
 
     public PlaybackInterceptor(
@@ -91,6 +93,7 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
     {
         if (TryGetSessionId(e, out var sessionId))
         {
+            _lastProgressCheckBySession.TryRemove(sessionId, out _);
             _lastEnforcementBySession.TryRemove(sessionId, out _);
         }
     }
@@ -119,11 +122,21 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
         }
 
         var now = DateTimeOffset.UtcNow;
-        if (!sendExpiredVideo
-            && _lastEnforcementBySession.TryGetValue(sessionId, out var lastEnforced)
-            && now - lastEnforced < ProgressEnforcementCooldown)
+        if (!sendExpiredVideo)
         {
-            return;
+            if (_lastProgressCheckBySession.TryGetValue(sessionId, out var lastChecked)
+                && now - lastChecked < ProgressCheckCooldown)
+            {
+                return;
+            }
+
+            _lastProgressCheckBySession[sessionId] = now;
+
+            if (_lastEnforcementBySession.TryGetValue(sessionId, out var lastEnforced)
+                && now - lastEnforced < ProgressEnforcementCooldown)
+            {
+                return;
+            }
         }
 
         var user = e.Users[0];
