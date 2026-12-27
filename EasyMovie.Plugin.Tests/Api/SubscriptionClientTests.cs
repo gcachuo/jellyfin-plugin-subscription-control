@@ -132,10 +132,9 @@ public class SubscriptionClientTests
                 Content = new StringContent(JsonSerializer.Serialize(expectedStatus))
             });
 
-        var httpClient = new HttpClient(httpMessageHandlerMock.Object);
         _httpClientFactoryMock
             .Setup(x => x.CreateClient(NamedClient.Default))
-            .Returns(httpClient);
+            .Returns(() => new HttpClient(httpMessageHandlerMock.Object));
 
         object? cacheValue = null;
         _cacheMock
@@ -182,10 +181,9 @@ public class SubscriptionClientTests
                 StatusCode = HttpStatusCode.InternalServerError
             });
 
-        var httpClient = new HttpClient(httpMessageHandlerMock.Object);
         _httpClientFactoryMock
             .Setup(x => x.CreateClient(NamedClient.Default))
-            .Returns(httpClient);
+            .Returns(() => new HttpClient(httpMessageHandlerMock.Object));
 
         object? cacheValue = null;
         _cacheMock
@@ -228,10 +226,9 @@ public class SubscriptionClientTests
                 ItExpr.IsAny<CancellationToken>())
             .ThrowsAsync(new HttpRequestException("Network error"));
 
-        var httpClient = new HttpClient(httpMessageHandlerMock.Object);
         _httpClientFactoryMock
             .Setup(x => x.CreateClient(NamedClient.Default))
-            .Returns(httpClient);
+            .Returns(() => new HttpClient(httpMessageHandlerMock.Object));
 
         object? cacheValue = null;
         _cacheMock
@@ -245,6 +242,121 @@ public class SubscriptionClientTests
         result.Should().NotBeNull();
         result.FailSafe.Should().BeTrue();
         result.Error.Should().Contain("Network error");
+    }
+
+    [Fact]
+    public async Task GetStatusAsync_ExpiredThenHttp500_ReturnsStaleExpiredStatus()
+    {
+        // Arrange
+        var user = CreateTestUser();
+        var config = new PluginConfiguration
+        {
+            ApiUrl = "http://test.com/api",
+            ApiTimeoutSeconds = 30,
+            CacheDurationMinutes = 0
+        };
+
+        var callCount = 0;
+        var httpMessageHandlerMock = new Mock<HttpMessageHandler>();
+        httpMessageHandlerMock
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                if (callCount == 1)
+                {
+                    return new HttpResponseMessage
+                    {
+                        StatusCode = HttpStatusCode.OK,
+                        Content = new StringContent(JsonSerializer.Serialize(new SubscriptionStatus { Status = "expired" }))
+                    };
+                }
+
+                return new HttpResponseMessage
+                {
+                    StatusCode = HttpStatusCode.InternalServerError
+                };
+            });
+
+        _httpClientFactoryMock
+            .Setup(x => x.CreateClient(NamedClient.Default))
+            .Returns(() => new HttpClient(httpMessageHandlerMock.Object));
+
+        object? cacheValue = null;
+        _cacheMock
+            .Setup(x => x.TryGetValue(It.IsAny<object>(), out cacheValue))
+            .Returns(false);
+
+        // Act
+        var initial = await _client.GetStatusAsync(user, config, CancellationToken.None);
+        var fallback = await _client.GetStatusAsync(user, config, CancellationToken.None);
+
+        // Assert
+        initial.IsExpired.Should().BeTrue();
+        fallback.IsExpired.Should().BeTrue();
+        fallback.Cached.Should().BeTrue();
+        fallback.FailSafe.Should().BeFalse();
+        fallback.Error.Should().Contain("API status 500");
+    }
+
+    [Fact]
+    public async Task GetStatusAsync_ExpiredThenTimeout_ReturnsStaleExpiredStatus()
+    {
+        // Arrange
+        var user = CreateTestUser();
+        var config = new PluginConfiguration
+        {
+            ApiUrl = "http://test.com/api",
+            ApiTimeoutSeconds = 30,
+            CacheDurationMinutes = 0
+        };
+
+        var callCount = 0;
+        var httpMessageHandlerMock = new Mock<HttpMessageHandler>();
+        httpMessageHandlerMock
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Returns<HttpRequestMessage, CancellationToken>((_, _) =>
+            {
+                callCount++;
+                if (callCount == 1)
+                {
+                    return Task.FromResult(new HttpResponseMessage
+                    {
+                        StatusCode = HttpStatusCode.OK,
+                        Content = new StringContent(JsonSerializer.Serialize(new SubscriptionStatus { Status = "expired" }))
+                    });
+                }
+
+                return Task.FromException<HttpResponseMessage>(new TaskCanceledException("Request timed out"));
+            });
+
+        _httpClientFactoryMock
+            .Setup(x => x.CreateClient(NamedClient.Default))
+            .Returns(() => new HttpClient(httpMessageHandlerMock.Object));
+
+        object? cacheValue = null;
+        _cacheMock
+            .Setup(x => x.TryGetValue(It.IsAny<object>(), out cacheValue))
+            .Returns(false);
+
+        // Act
+        var initial = await _client.GetStatusAsync(user, config, CancellationToken.None);
+        var fallback = await _client.GetStatusAsync(user, config, CancellationToken.None);
+
+        // Assert
+        initial.IsExpired.Should().BeTrue();
+        fallback.IsExpired.Should().BeTrue();
+        fallback.Cached.Should().BeTrue();
+        fallback.FailSafe.Should().BeFalse();
+        fallback.Error.Should().Contain("timed out");
     }
 
     private static User CreateTestUser()
