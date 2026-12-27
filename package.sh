@@ -1,6 +1,6 @@
 #!/bin/bash
 
-VERSION="1.0.14.6"
+VERSION="1.0.14.7"
 TARGET_ABI="12.0.0.0"
 BUILD_DIR="EasyMovie.Plugin/bin/Release/net10.0"
 PACKAGE_NAME="EasyMovie.Plugin-${VERSION}.zip"

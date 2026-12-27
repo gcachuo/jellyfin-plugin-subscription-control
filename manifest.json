@@ -9,6 +9,15 @@
     "repositoryUrl": "https://github.com/gcachuo/jellyfin-plugin-subscription-control",
     "versions": [
       {
+        "timestamp": "2026-12-27T20:42:59.000Z",
+        "targetAbi": "12.0.0.0",
+        "checksum": "40E73EA0AAF84ECD7BCDA19106E20C2C",
+        "version": "1.0.14.7",
+        "changelog": "🔄 Changes\r\n\r\n- Resolve active session via Sessions fallback in MediaSourceFailoverService",
+        "dependencies": [],
+        "sourceUrl": "https://github.com/gcachuo/jellyfin-plugin-subscription-control/releases/download/v1.0.14.7/EasyMovie.Plugin-1.0.14.7.zip"
+      },
+      {
         "timestamp": "2026-12-27T18:21:09.000Z",
         "targetAbi": "12.0.0.0",
         "checksum": "8F8A1B835F65FF1CC728B25637DB0E1B",
