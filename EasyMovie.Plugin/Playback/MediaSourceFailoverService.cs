@@ -376,8 +376,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
         }
 
         // Find the active session by deviceId to get the user.
-        var session = _sessionManager.Sessions.FirstOrDefault(s =>
-            string.Equals(s.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase));
+        var session = FindActiveSessionByDeviceId(deviceId);
         if (session is null)
         {
             _logger.LogWarning("HLS failover: no active session for device={DeviceId}", deviceId);
@@ -512,7 +511,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
 
         try
         {
-            var session = _sessionManager.GetSession(deviceId, string.Empty, string.Empty);
+            var session = FindActiveSessionByDeviceId(deviceId);
             if (session is null)
             {
                 _logger.LogWarning("Could not find active session for failover (device={DeviceId})", deviceId);
@@ -542,7 +541,7 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
     {
         try
         {
-            var session = _sessionManager.GetSession(deviceId, string.Empty, string.Empty);
+            var session = FindActiveSessionByDeviceId(deviceId);
             if (session is null)
             {
                 _logger.LogWarning("Could not find active session to stop playback (device={DeviceId}, item={ItemName})", deviceId, itemName);
@@ -561,6 +560,13 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
         {
             _logger.LogError(ex, "Failed to send Stop command after failover budget exhausted for item {ItemName}", itemName);
         }
+    }
+
+    private SessionInfo? FindActiveSessionByDeviceId(string deviceId)
+    {
+        return _sessionManager.Sessions.FirstOrDefault(s =>
+                   string.Equals(s.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+               ?? _sessionManager.GetSession(deviceId, string.Empty, string.Empty);
     }
 
     private static bool IsFfmpegFailureExitCode(int exitCode)
