@@ -14,6 +14,7 @@ public sealed class FailoverStartupFilter : IStartupFilter
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
         => app =>
         {
+            app.UseMiddleware<ExpiredPlaybackBlockMiddleware>();
             app.UseMiddleware<HlsSegmentLengthMiddleware>();
             app.UseMiddleware<FailoverMiddleware>();
             next(app);
