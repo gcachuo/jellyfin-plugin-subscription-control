@@ -24,6 +24,7 @@ public sealed class SubscriptionClient
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<SubscriptionClient> _logger;
     private readonly ConcurrentDictionary<Guid, SubscriptionStatus> _lastKnownStatuses = new();
+    private readonly ConcurrentDictionary<string, Lazy<Task<SubscriptionStatus>>> _inFlightRequests = new();
 
     public SubscriptionClient(IMemoryCache cache, IHttpClientFactory httpClientFactory, ILogger<SubscriptionClient> logger)
     {
@@ -46,21 +47,32 @@ public sealed class SubscriptionClient
             return cached;
         }
 
+        var lazyTask = _inFlightRequests.GetOrAdd(
+            cacheKey,
+            _ => new Lazy<Task<SubscriptionStatus>>(
+                () => FetchStatusCoreAsync(user, config, cacheKey),
+                LazyThreadSafetyMode.ExecutionAndPublication));
+
+        return await lazyTask.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<SubscriptionStatus> FetchStatusCoreAsync(User user, PluginConfiguration config, string cacheKey)
+    {
         try
         {
             var url = BuildUrl(config, user.Id.ToString("N"), user.Username);
-            
+
             using var httpClient = _httpClientFactory.CreateClient(NamedClient.Default);
             httpClient.Timeout = TimeSpan.FromSeconds(config.ApiTimeoutSeconds);
-            
-            using var response = await httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+
+            using var response = await httpClient.GetAsync(url, CancellationToken.None).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
                 return FallbackOrFailSafe(user.Id, $"API status {(int)response.StatusCode}");
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var status = await JsonSerializer.DeserializeAsync<SubscriptionStatus>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(CancellationToken.None).ConfigureAwait(false);
+            var status = await JsonSerializer.DeserializeAsync<SubscriptionStatus>(stream, JsonOptions, CancellationToken.None).ConfigureAwait(false);
             if (status is null)
             {
                 return FallbackOrFailSafe(user.Id, "Empty response");
@@ -86,6 +98,10 @@ public sealed class SubscriptionClient
         {
             _logger.LogError(ex, "Failed to fetch subscription status for user {UserId}", user.Id);
             return FallbackOrFailSafe(user.Id, ex.Message);
+        }
+        finally
+        {
+            _inFlightRequests.TryRemove(cacheKey, out _);
         }
     }
 

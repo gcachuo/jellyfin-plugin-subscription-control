@@ -56,7 +56,7 @@ public sealed class SubscriptionCacheResetTask : IScheduledTask, IConfigurableSc
             try
             {
                 var baseUrl = config.ApiUrl.Split('?')[0];
-                var clearCacheUrl = baseUrl.Replace("/subscription.php", "/clear-cache.php");
+                var clearCacheUrl = baseUrl.Replace("/subscription.php", "/clear-cache.php") + "?skipJellyfinReset=1";
 
                 using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(config.ApiTimeoutSeconds, 10, 30)) };
                 var response = await httpClient.GetAsync(clearCacheUrl, cancellationToken).ConfigureAwait(false);

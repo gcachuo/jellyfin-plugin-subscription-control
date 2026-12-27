@@ -338,6 +338,172 @@ public class PlaybackInterceptorTests
             Times.Never);
     }
 
+    [Fact]
+    public async Task OnPlaybackProgress_ActiveUserBurst_QueriesApiOnlyOncePerCooldownWindow()
+    {
+        var sessionManager = new Mock<ISessionManager>();
+        var videoLibrary = new Mock<IPrerollVideoLibraryService>();
+        var config = new PluginConfiguration
+        {
+            ApiUrl = "http://test.com/api",
+            CacheDurationMinutes = 0
+        };
+
+        var apiCalls = 0;
+        var handlerMock = new Mock<HttpMessageHandler>();
+        handlerMock
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Returns(async (HttpRequestMessage _, CancellationToken _) =>
+            {
+                Interlocked.Increment(ref apiCalls);
+                await Task.Delay(50);
+                return new HttpResponseMessage
+                {
+                    StatusCode = HttpStatusCode.OK,
+                    Content = new StringContent(JsonSerializer.Serialize(new SubscriptionStatus { Status = "active" }))
+                };
+            });
+
+        var factoryMock = new Mock<IHttpClientFactory>();
+        factoryMock
+            .Setup(f => f.CreateClient(NamedClient.Default))
+            .Returns(() => new HttpClient(handlerMock.Object));
+
+        var subscriptionClient = new SubscriptionClient(
+            new MemoryCache(new MemoryCacheOptions()),
+            factoryMock.Object,
+            new Mock<ILogger<SubscriptionClient>>().Object);
+
+        EventHandler<PlaybackProgressEventArgs>? progressHandler = null;
+        sessionManager
+            .SetupAdd(s => s.PlaybackProgress += It.IsAny<EventHandler<PlaybackProgressEventArgs>>())
+            .Callback<EventHandler<PlaybackProgressEventArgs>>(h => progressHandler = h);
+
+        using var interceptor = new PlaybackInterceptor(
+            sessionManager.Object,
+            videoLibrary.Object,
+            subscriptionClient,
+            new Mock<ILogger<PlaybackInterceptor>>().Object,
+            () => config);
+
+        await interceptor.StartAsync(CancellationToken.None);
+
+        var session = new SessionInfo(sessionManager.Object, new Mock<ILogger>().Object)
+        {
+            Id = "active-burst-session"
+        };
+        var args = new PlaybackProgressEventArgs
+        {
+            Session = session,
+            Item = new Video { Id = Guid.NewGuid(), Name = "Movie", Path = "/media/movies/movie.mkv" },
+            Users = new List<User> { new("activeuser", "Active", "User") { Id = Guid.NewGuid() } },
+            ClientName = "Jellyfin Web",
+            DeviceId = "web-device-1"
+        };
+
+        progressHandler.Should().NotBeNull();
+        for (var i = 0; i < 5; i++)
+        {
+            progressHandler!(sessionManager.Object, args);
+        }
+
+        await Task.Delay(300);
+
+        apiCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task OnPlaybackProgress_ExpiredUserBurst_QueriesApiAndStopsOnlyOncePerCooldownWindow()
+    {
+        var sessionManager = new Mock<ISessionManager>();
+        var videoLibrary = new Mock<IPrerollVideoLibraryService>();
+        var config = new PluginConfiguration
+        {
+            ApiUrl = "http://test.com/api",
+            CacheDurationMinutes = 0
+        };
+
+        var apiCalls = 0;
+        var stopCount = 0;
+        var handlerMock = new Mock<HttpMessageHandler>();
+        handlerMock
+            .Protected()
+            .Setup<Task<HttpResponseMessage>>(
+                "SendAsync",
+                ItExpr.IsAny<HttpRequestMessage>(),
+                ItExpr.IsAny<CancellationToken>())
+            .Returns(async (HttpRequestMessage _, CancellationToken _) =>
+            {
+                Interlocked.Increment(ref apiCalls);
+                await Task.Delay(50);
+                return new HttpResponseMessage
+                {
+                    StatusCode = HttpStatusCode.OK,
+                    Content = new StringContent(JsonSerializer.Serialize(new SubscriptionStatus { Status = "expired" }))
+                };
+            });
+
+        var factoryMock = new Mock<IHttpClientFactory>();
+        factoryMock
+            .Setup(f => f.CreateClient(NamedClient.Default))
+            .Returns(() => new HttpClient(handlerMock.Object));
+
+        var subscriptionClient = new SubscriptionClient(
+            new MemoryCache(new MemoryCacheOptions()),
+            factoryMock.Object,
+            new Mock<ILogger<SubscriptionClient>>().Object);
+
+        EventHandler<PlaybackProgressEventArgs>? progressHandler = null;
+        sessionManager
+            .SetupAdd(s => s.PlaybackProgress += It.IsAny<EventHandler<PlaybackProgressEventArgs>>())
+            .Callback<EventHandler<PlaybackProgressEventArgs>>(h => progressHandler = h);
+        sessionManager
+            .Setup(s => s.SendPlaystateCommand(
+                "expired-burst-session",
+                "expired-burst-session",
+                It.Is<PlaystateRequest>(r => r.Command == PlaystateCommand.Stop),
+                It.IsAny<CancellationToken>()))
+            .Callback(() => Interlocked.Increment(ref stopCount))
+            .Returns(Task.CompletedTask);
+
+        using var interceptor = new PlaybackInterceptor(
+            sessionManager.Object,
+            videoLibrary.Object,
+            subscriptionClient,
+            new Mock<ILogger<PlaybackInterceptor>>().Object,
+            () => config);
+
+        await interceptor.StartAsync(CancellationToken.None);
+
+        var session = new SessionInfo(sessionManager.Object, new Mock<ILogger>().Object)
+        {
+            Id = "expired-burst-session"
+        };
+        var args = new PlaybackProgressEventArgs
+        {
+            Session = session,
+            Item = new Video { Id = Guid.NewGuid(), Name = "Movie", Path = "/media/movies/movie.mkv" },
+            Users = new List<User> { new("expireduser", "Expired", "User") { Id = Guid.NewGuid() } },
+            ClientName = "Jellyfin Roku",
+            DeviceId = "roku-device-burst"
+        };
+
+        progressHandler.Should().NotBeNull();
+        for (var i = 0; i < 5; i++)
+        {
+            progressHandler!(sessionManager.Object, args);
+        }
+
+        await Task.Delay(300);
+
+        apiCalls.Should().Be(1);
+        stopCount.Should().Be(1);
+    }
+
     private static SubscriptionClient CreateSubscriptionClient(string status)
     {
         var cache = new MemoryCache(new MemoryCacheOptions());
