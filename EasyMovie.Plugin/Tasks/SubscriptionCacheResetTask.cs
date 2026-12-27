@@ -58,7 +58,7 @@ public sealed class SubscriptionCacheResetTask : IScheduledTask, IConfigurableSc
                 var baseUrl = config.ApiUrl.Split('?')[0];
                 var clearCacheUrl = baseUrl.Replace("/subscription.php", "/clear-cache.php");
 
-                using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(Math.Clamp(config.ApiTimeoutSeconds, 10, 30)) };
                 var response = await httpClient.GetAsync(clearCacheUrl, cancellationToken).ConfigureAwait(false);
 
                 if (response.IsSuccessStatusCode)

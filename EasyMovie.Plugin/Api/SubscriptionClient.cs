@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -22,6 +23,7 @@ public sealed class SubscriptionClient
     private readonly IMemoryCache _cache;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<SubscriptionClient> _logger;
+    private readonly ConcurrentDictionary<Guid, SubscriptionStatus> _lastKnownStatuses = new();
 
     public SubscriptionClient(IMemoryCache cache, IHttpClientFactory httpClientFactory, ILogger<SubscriptionClient> logger)
     {
@@ -54,19 +56,23 @@ public sealed class SubscriptionClient
             using var response = await httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return CreateFailSafe($"API status {(int)response.StatusCode}");
+                return FallbackOrFailSafe(user.Id, $"API status {(int)response.StatusCode}");
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             var status = await JsonSerializer.DeserializeAsync<SubscriptionStatus>(stream, JsonOptions, cancellationToken).ConfigureAwait(false);
             if (status is null)
             {
-                return CreateFailSafe("Empty response");
+                return FallbackOrFailSafe(user.Id, "Empty response");
             }
 
             if (status.FailSafe)
             {
                 _logger.LogWarning("EasyMovie API returned fail-safe mode for user {UserId}", user.Id);
+            }
+            else
+            {
+                _lastKnownStatuses[user.Id] = CloneStatus(status);
             }
 
             if (config.CacheDurationMinutes > 0)
@@ -79,7 +85,7 @@ public sealed class SubscriptionClient
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to fetch subscription status for user {UserId}", user.Id);
-            return CreateFailSafe(ex.Message);
+            return FallbackOrFailSafe(user.Id, ex.Message);
         }
     }
 
@@ -93,6 +99,41 @@ public sealed class SubscriptionClient
         }
         return url;
     }
+
+    private SubscriptionStatus FallbackOrFailSafe(Guid userId, string error)
+    {
+        if (_lastKnownStatuses.TryGetValue(userId, out var lastKnown))
+        {
+            _logger.LogWarning(
+                "Using last known subscription status ({Status}) for user {UserId} after API error: {Error}",
+                lastKnown.Status,
+                userId,
+                error);
+
+            var fallback = CloneStatus(lastKnown);
+            fallback.Cached = true;
+            fallback.Error = error;
+            return fallback;
+        }
+
+        return CreateFailSafe(error);
+    }
+
+    private static SubscriptionStatus CloneStatus(SubscriptionStatus source) => new()
+    {
+        Status = source.Status,
+        ExpirationDate = source.ExpirationDate,
+        DaysUntilExpiration = source.DaysUntilExpiration,
+        Email = source.Email,
+        IsTrial = source.IsTrial,
+        SubscriptionDuration = source.SubscriptionDuration,
+        FailSafe = source.FailSafe,
+        Cached = source.Cached,
+        Error = source.Error,
+        Plan = source.Plan,
+        TestMode = source.TestMode,
+        TestUsers = source.TestUsers
+    };
 
     private static SubscriptionStatus CreateFailSafe(string message) => new()
     {

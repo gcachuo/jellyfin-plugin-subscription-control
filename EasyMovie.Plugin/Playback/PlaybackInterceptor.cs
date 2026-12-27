@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -16,54 +17,111 @@ namespace EasyMovie.Plugin.Playback;
 
 public sealed class PlaybackInterceptor : IHostedService, IDisposable
 {
+    private static readonly TimeSpan ProgressEnforcementCooldown = TimeSpan.FromSeconds(10);
+
     private readonly ISessionManager _sessionManager;
     private readonly IPrerollVideoLibraryService _videoLibraryService;
     private readonly SubscriptionClient _subscriptionClient;
     private readonly ILogger<PlaybackInterceptor> _logger;
+    private readonly Func<PluginConfiguration?> _configProvider;
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _lastEnforcementBySession = new();
 
     public PlaybackInterceptor(
         ISessionManager sessionManager,
         IPrerollVideoLibraryService videoLibraryService,
         SubscriptionClient subscriptionClient,
-        ILogger<PlaybackInterceptor> logger)
+        ILogger<PlaybackInterceptor> logger,
+        Func<PluginConfiguration?>? configProvider = null)
     {
         _sessionManager = sessionManager;
         _videoLibraryService = videoLibraryService;
         _subscriptionClient = subscriptionClient;
         _logger = logger;
+        _configProvider = configProvider ?? (() => Plugin.Instance?.Configuration);
     }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _sessionManager.PlaybackStart += OnPlaybackStart;
+        _sessionManager.PlaybackProgress += OnPlaybackProgress;
+        _sessionManager.PlaybackStopped += OnPlaybackStopped;
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _sessionManager.PlaybackStart -= OnPlaybackStart;
+        _sessionManager.PlaybackProgress -= OnPlaybackProgress;
+        _sessionManager.PlaybackStopped -= OnPlaybackStopped;
         return Task.CompletedTask;
     }
 
     public void Dispose()
     {
         _sessionManager.PlaybackStart -= OnPlaybackStart;
+        _sessionManager.PlaybackProgress -= OnPlaybackProgress;
+        _sessionManager.PlaybackStopped -= OnPlaybackStopped;
     }
 
     private async void OnPlaybackStart(object? sender, PlaybackProgressEventArgs e)
+    {
+        try
+        {
+            await EnforceExpiredUserAsync(e, sendExpiredVideo: true).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unhandled error in OnPlaybackStart for client {ClientName}", e.ClientName);
+        }
+    }
+
+    private async void OnPlaybackProgress(object? sender, PlaybackProgressEventArgs e)
+    {
+        try
+        {
+            await EnforceExpiredUserAsync(e, sendExpiredVideo: false).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unhandled error in OnPlaybackProgress for client {ClientName}", e.ClientName);
+        }
+    }
+
+    private void OnPlaybackStopped(object? sender, PlaybackStopEventArgs e)
+    {
+        if (TryGetSessionId(e, out var sessionId))
+        {
+            _lastEnforcementBySession.TryRemove(sessionId, out _);
+        }
+    }
+
+    private async Task EnforceExpiredUserAsync(PlaybackProgressEventArgs e, bool sendExpiredVideo)
     {
         if (e.Item is null || e.Users.Count == 0)
         {
             return;
         }
 
-        var config = Plugin.Instance?.Configuration;
+        var config = _configProvider();
         if (config is null)
         {
             return;
         }
 
         if (_videoLibraryService.IsPluginVideo(e.Item.Path, config))
+        {
+            return;
+        }
+
+        if (!TryGetSessionId(e, out var sessionId))
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (!sendExpiredVideo
+            && _lastEnforcementBySession.TryGetValue(sessionId, out var lastEnforced)
+            && now - lastEnforced < ProgressEnforcementCooldown)
         {
             return;
         }
@@ -75,11 +133,25 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
             return;
         }
 
+        _lastEnforcementBySession[sessionId] = now;
+        _logger.LogWarning(
+            "Enforcing expired subscription stop for user {User} on client {ClientName} (session {SessionId}, sendExpiredVideo={SendExpiredVideo})",
+            user.Username,
+            e.ClientName,
+            sessionId,
+            sendExpiredVideo);
+
+        if (!sendExpiredVideo)
+        {
+            await StopPlaybackAsync(sessionId).ConfigureAwait(false);
+            return;
+        }
+
         var expiredPath = config.Videos.Expired;
         if (string.IsNullOrWhiteSpace(expiredPath) || !File.Exists(expiredPath))
         {
             _logger.LogWarning("Expired video path not configured or missing. Stopping playback only.");
-            await StopPlaybackAsync(e).ConfigureAwait(false);
+            await StopPlaybackAsync(sessionId).ConfigureAwait(false);
             return;
         }
 
@@ -87,13 +159,13 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
         if (expiredItem is null)
         {
             _logger.LogWarning("Expired video is not indexed in Jellyfin library: {Path}", expiredPath);
-            await StopPlaybackAsync(e).ConfigureAwait(false);
+            await StopPlaybackAsync(sessionId).ConfigureAwait(false);
             return;
         }
 
         try
         {
-            await StopPlaybackAsync(e).ConfigureAwait(false);
+            await StopPlaybackAsync(sessionId).ConfigureAwait(false);
 
             var playRequest = new PlayRequest
             {
@@ -103,20 +175,18 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
                 ControllingUserId = user.Id
             };
 
-            var sessionId = GetSessionId(e);
             await _sessionManager.SendPlayCommand(sessionId, sessionId, playRequest, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to replace playback with expired video");
+            _logger.LogError(ex, "Failed to replace playback with expired video for session {SessionId}", sessionId);
         }
     }
 
-    private async Task StopPlaybackAsync(PlaybackProgressEventArgs e)
+    private async Task StopPlaybackAsync(string sessionId)
     {
         try
         {
-            var sessionId = GetSessionId(e);
             var request = new PlaystateRequest
             {
                 Command = PlaystateCommand.Stop
@@ -125,15 +195,32 @@ public sealed class PlaybackInterceptor : IHostedService, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to stop playback for expired user");
+            _logger.LogError(ex, "Failed to stop playback for expired user in session {SessionId}", sessionId);
         }
     }
 
-    private string GetSessionId(PlaybackProgressEventArgs e)
+    private bool TryGetSessionId(PlaybackProgressEventArgs e, out string sessionId)
     {
+        if (!string.IsNullOrWhiteSpace(e.Session?.Id))
+        {
+            sessionId = e.Session.Id;
+            return true;
+        }
+
         var deviceId = e.DeviceId ?? string.Empty;
         var clientName = e.ClientName ?? string.Empty;
         var session = _sessionManager.GetSession(deviceId, clientName, string.Empty);
-        return session.Id;
+        if (!string.IsNullOrWhiteSpace(session?.Id))
+        {
+            sessionId = session.Id;
+            return true;
+        }
+
+        _logger.LogWarning(
+            "Unable to resolve session ID for client {ClientName} and device {DeviceId}",
+            clientName,
+            deviceId);
+        sessionId = string.Empty;
+        return false;
     }
 }
