@@ -24,6 +24,15 @@ public class PluginConfiguration : BasePluginConfiguration
     public int CdnFailoverMaxAttempts { get; set; } = 3;
     public int CdnFailoverCooldownMinutes { get; set; } = 60;
 
+    public bool SubtitlesEnabled { get; set; } = true;
+    public string SubdlApiKey { get; set; } = string.Empty;
+    public bool OpenSubtitlesEnabled { get; set; } = true;
+    public string OpenSubtitlesApiKey { get; set; } = string.Empty;
+    public string OpenSubtitlesUsername { get; set; } = string.Empty;
+    public string OpenSubtitlesPassword { get; set; } = string.Empty;
+    public bool SubtitlesPreferHumanOverAi { get; set; } = true;
+    public bool SubtitlesIncludeAiFallback { get; set; } = true;
+
     public class VideoPaths
     {
         public string Active { get; set; } = string.Empty;

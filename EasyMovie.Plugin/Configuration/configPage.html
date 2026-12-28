@@ -90,6 +90,51 @@
                         <input type="number" id="cdnFailoverCooldownMinutes" is="emby-input" />
                         <div class="fieldDescription">Tiempo durante el cual un MediaSource fallido no se vuelve a intentar.</div>
                     </div>
+                    <h2>Subtítulos (SubDL + OpenSubtitles)</h2>
+                    <div class="inputContainer">
+                        <label class="checkboxContainer">
+                            <input type="checkbox" id="subtitlesEnabled" is="emby-checkbox" />
+                            <span>Habilitar proveedor EasyMovie Subtitles</span>
+                        </label>
+                        <div class="fieldDescription">Busca subtítulos exactos por IMDb/TMDB ID (compatible con stubs de Gelato y títulos no latinos).</div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="subdlApiKey">SubDL API Key</label>
+                        <input type="password" id="subdlApiKey" is="emby-input" autocomplete="off" />
+                        <div class="fieldDescription">Clave API de subdl.com para búsqueda y descarga de subtítulos.</div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="checkboxContainer">
+                            <input type="checkbox" id="openSubtitlesEnabled" is="emby-checkbox" />
+                            <span>Habilitar OpenSubtitles.com</span>
+                        </label>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="openSubtitlesApiKey">OpenSubtitles API Key</label>
+                        <input type="password" id="openSubtitlesApiKey" is="emby-input" autocomplete="off" />
+                        <div class="fieldDescription">Clave API de opensubtitles.com (requerida).</div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="openSubtitlesUsername">OpenSubtitles Usuario</label>
+                        <input type="text" id="openSubtitlesUsername" is="emby-input" autocomplete="off" />
+                        <div class="fieldDescription">Opcional; requerido para usar cuenta/suscripción VIP (JWT login).</div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="openSubtitlesPassword">OpenSubtitles Contraseña</label>
+                        <input type="password" id="openSubtitlesPassword" is="emby-input" autocomplete="off" />
+                    </div>
+                    <div class="inputContainer">
+                        <label class="checkboxContainer">
+                            <input type="checkbox" id="subtitlesPreferHumanOverAi" is="emby-checkbox" />
+                            <span>Priorizar traducciones humanas sobre IA</span>
+                        </label>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="checkboxContainer">
+                            <input type="checkbox" id="subtitlesIncludeAiFallback" is="emby-checkbox" />
+                            <span>Incluir subtítulos traducidos por IA como respaldo</span>
+                        </label>
+                    </div>
                     <div class="inputContainer">
                         <button id="saveConfigButton" is="emby-button" type="submit" class="raised button-submit block emby-button">
                             <span>Guardar</span>
@@ -138,6 +183,14 @@
                 document.getElementById('cdnFailoverShortStopThresholdSeconds').value = config.CdnFailoverShortStopThresholdSeconds ?? 10;
                 document.getElementById('cdnFailoverMaxAttempts').value = config.CdnFailoverMaxAttempts ?? 3;
                 document.getElementById('cdnFailoverCooldownMinutes').value = config.CdnFailoverCooldownMinutes ?? 60;
+                document.getElementById('subtitlesEnabled').checked = config.SubtitlesEnabled ?? true;
+                document.getElementById('subdlApiKey').value = config.SubdlApiKey || '';
+                document.getElementById('openSubtitlesEnabled').checked = config.OpenSubtitlesEnabled ?? true;
+                document.getElementById('openSubtitlesApiKey').value = config.OpenSubtitlesApiKey || '';
+                document.getElementById('openSubtitlesUsername').value = config.OpenSubtitlesUsername || '';
+                document.getElementById('openSubtitlesPassword').value = config.OpenSubtitlesPassword || '';
+                document.getElementById('subtitlesPreferHumanOverAi').checked = config.SubtitlesPreferHumanOverAi ?? true;
+                document.getElementById('subtitlesIncludeAiFallback').checked = config.SubtitlesIncludeAiFallback ?? true;
                 Dashboard.hideLoadingMsg();
             }).catch(err => {
                 Dashboard.hideLoadingMsg();
@@ -341,6 +394,14 @@
                 config.CdnFailoverShortStopThresholdSeconds = parseInt(document.getElementById('cdnFailoverShortStopThresholdSeconds').value, 10) || 10;
                 config.CdnFailoverMaxAttempts = parseInt(document.getElementById('cdnFailoverMaxAttempts').value, 10) || 3;
                 config.CdnFailoverCooldownMinutes = parseInt(document.getElementById('cdnFailoverCooldownMinutes').value, 10) || 60;
+                config.SubtitlesEnabled = document.getElementById('subtitlesEnabled').checked;
+                config.SubdlApiKey = document.getElementById('subdlApiKey').value.trim();
+                config.OpenSubtitlesEnabled = document.getElementById('openSubtitlesEnabled').checked;
+                config.OpenSubtitlesApiKey = document.getElementById('openSubtitlesApiKey').value.trim();
+                config.OpenSubtitlesUsername = document.getElementById('openSubtitlesUsername').value.trim();
+                config.OpenSubtitlesPassword = document.getElementById('openSubtitlesPassword').value;
+                config.SubtitlesPreferHumanOverAi = document.getElementById('subtitlesPreferHumanOverAi').checked;
+                config.SubtitlesIncludeAiFallback = document.getElementById('subtitlesIncludeAiFallback').checked;
 
                 return ApiClient.updatePluginConfiguration(pluginId, config);
             }).then(result => {
