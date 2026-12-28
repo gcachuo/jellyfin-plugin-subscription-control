@@ -2,11 +2,13 @@ using System.Linq;
 using System.Net.Http;
 using EasyMovie.Plugin.Playback;
 using EasyMovie.Plugin.Providers;
+using EasyMovie.Plugin.Subtitles;
 using FluentAssertions;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.Session;
+using MediaBrowser.Controller.Subtitles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -42,6 +44,21 @@ public class PluginServiceRegistratorTests
         introProvider.Should().NotBeNull();
         playbackInterceptor.Should().NotBeNull();
         warmupService.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void RegisterServices_ResolvesSubtitleProviderAndSources()
+    {
+        var provider = BuildServiceProvider();
+
+        var subtitleProvider = provider.GetServices<ISubtitleProvider>()
+            .OfType<EasyMovieSubtitleProvider>()
+            .SingleOrDefault();
+        var sources = provider.GetServices<ISubtitleSource>().ToList();
+
+        subtitleProvider.Should().NotBeNull();
+        sources.OfType<SubdlSubtitleSource>().Should().ContainSingle();
+        sources.OfType<OpenSubtitlesSubtitleSource>().Should().ContainSingle();
     }
 
     private static ServiceProvider BuildServiceProvider()
