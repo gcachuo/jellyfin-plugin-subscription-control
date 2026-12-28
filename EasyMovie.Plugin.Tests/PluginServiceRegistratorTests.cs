@@ -1,5 +1,7 @@
+using System;
 using System.Linq;
 using System.Net.Http;
+using EasyMovie.Plugin.Configuration;
 using EasyMovie.Plugin.Playback;
 using EasyMovie.Plugin.Providers;
 using EasyMovie.Plugin.Subtitles;
@@ -59,6 +61,17 @@ public class PluginServiceRegistratorTests
         subtitleProvider.Should().NotBeNull();
         sources.OfType<SubdlSubtitleSource>().Should().ContainSingle();
         sources.OfType<OpenSubtitlesSubtitleSource>().Should().ContainSingle();
+    }
+
+    [Fact]
+    public void RegisterServices_ConfigProviderReturnsLivePluginInstance()
+    {
+        var provider = BuildServiceProvider();
+
+        var configProvider = provider.GetRequiredService<Func<PluginConfiguration?>>();
+        var resolved = configProvider();
+
+        ReferenceEquals(resolved, Plugin.Instance?.Configuration).Should().BeTrue();
     }
 
     private static ServiceProvider BuildServiceProvider()
