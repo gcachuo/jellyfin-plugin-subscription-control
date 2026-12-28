@@ -24,7 +24,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddMemoryCache();
         services.AddHttpContextAccessor();
         services.AddSingleton<PluginConfiguration>(provider => Plugin.Instance?.Configuration!);
-        services.AddSingleton<Func<PluginConfiguration?>>(provider => () => provider.GetService<PluginConfiguration>());
+        services.AddSingleton<Func<PluginConfiguration?>>(_ => () => Plugin.Instance?.Configuration);
         services.AddSingleton<SubscriptionClient>();
         services.AddSingleton<UserPolicyService>();
         services.AddSingleton<IPrerollConfigurationProvider, PrerollConfigurationProvider>();
