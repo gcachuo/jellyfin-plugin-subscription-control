@@ -610,6 +610,13 @@ public class MediaSourceFailoverServiceTests
         await service.HandlePlaybackStoppedForTestAsync(CreateStopEvent(0, "source-2"));
 
         _sessionManager.Verify(
+            s => s.SendMessageCommand(
+                "session-1",
+                "session-1",
+                It.Is<MessageCommand>(m => m.Header == "EasyMovie" && !string.IsNullOrWhiteSpace(m.Text)),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+        _sessionManager.Verify(
             s => s.SendPlaystateCommand(
                 "session-1",
                 "session-1",
@@ -629,6 +636,13 @@ public class MediaSourceFailoverServiceTests
         var service = CreateService();
         await service.TriggerFailoverFromHlsErrorAsync(ItemId, "source-1", DeviceId, "play-session-1", ffmpegException: null);
 
+        _sessionManager.Verify(
+            s => s.SendMessageCommand(
+                "session-1",
+                "session-1",
+                It.Is<MessageCommand>(m => m.Header == "EasyMovie" && !string.IsNullOrWhiteSpace(m.Text)),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
         _sessionManager.Verify(
             s => s.SendPlaystateCommand(
                 "session-1",

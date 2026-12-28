@@ -16,6 +16,7 @@ public sealed class FailoverStartupFilter : IStartupFilter
         {
             app.UseMiddleware<ExpiredPlaybackBlockMiddleware>();
             app.UseMiddleware<HlsSegmentLengthMiddleware>();
+            app.UseMiddleware<UncachedEarlyExitMiddleware>();
             app.UseMiddleware<FailoverMiddleware>();
             next(app);
         };

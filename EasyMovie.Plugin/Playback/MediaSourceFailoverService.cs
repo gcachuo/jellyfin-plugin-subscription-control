@@ -548,6 +548,26 @@ public sealed class MediaSourceFailoverService : IHostedService, IDisposable
                 return;
             }
 
+            try
+            {
+                await _sessionManager
+                    .SendMessageCommand(
+                        session.Id,
+                        session.Id,
+                        new MessageCommand
+                        {
+                            Header = "EasyMovie",
+                            Text = "Este video no está disponible en este momento. Intenta de nuevo en unos minutos.",
+                            TimeoutMs = 8000
+                        },
+                        CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception msgEx)
+            {
+                _logger.LogWarning(msgEx, "Failed to send failover exhausted message for item {ItemName}", itemName);
+            }
+
             var request = new PlaystateRequest
             {
                 Command = PlaystateCommand.Stop
