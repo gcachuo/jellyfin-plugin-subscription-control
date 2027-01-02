@@ -26,7 +26,7 @@ public sealed class FixEndDateTask : IScheduledTask, IConfigurableScheduledTask
 
     public string Key => "EasyMovieFixEndDate";
 
-    public string Description => "Setea EndDate=DateCreated para items con EndDate=NULL (grabaciones de TV, películas locales sin metadata). Necesario porque el plugin Gelato filtra items con EndDate=NULL cuando FilterUnreleased está activo.";
+    public string Description => "Setea EndDate=DateCreated para items con EndDate=NULL (grabaciones de TV, películas locales sin metadata) y EndDate=PremiereDate para items Gelato con centinela 9999-01-01 que ya tienen stream reproducible y PremiereDate pasada.";
 
     public string Category => "EasyMovie Subscription";
 
@@ -41,15 +41,40 @@ public sealed class FixEndDateTask : IScheduledTask, IConfigurableScheduledTask
         _logger.LogInformation("Starting FixEndDate task");
         progress.Report(0);
 
+        var now = DateTime.UtcNow;
         var query = new InternalItemsQuery
         {
             IncludeItemTypes = new[] { BaseItemKind.Video, BaseItemKind.Movie }
         };
 
         var items = _libraryManager.GetItemList(query, allowExternalContent: false);
-        var needsFix = items.Where(i => i.EndDate is null).ToList();
+        var keysWithStreams = new HashSet<string>(
+            items
+                .Where(IsHttpStream)
+                .Select(i => i.PresentationUniqueKey)
+                .Where(k => !string.IsNullOrEmpty(k))!,
+            StringComparer.OrdinalIgnoreCase);
 
-        _logger.LogInformation("Found {Total} items, {NeedsFix} with EndDate=NULL", items.Count, needsFix.Count);
+        var needsFix = items
+            .Where(i =>
+                i.EndDate is null
+                || (IsSentinelEndDate(i.EndDate)
+                    && i.PremiereDate.HasValue
+                    && i.PremiereDate.Value <= now
+                    && (IsHttpStream(i)
+                        || (!string.IsNullOrEmpty(i.PresentationUniqueKey)
+                            && keysWithStreams.Contains(i.PresentationUniqueKey)))))
+            .ToList();
+
+        var nullCount = needsFix.Count(i => i.EndDate is null);
+        var sentinelCount = needsFix.Count - nullCount;
+
+        _logger.LogInformation(
+            "Found {Total} items, {NeedsFix} need fixing ({NullCount} with EndDate=NULL, {SentinelCount} with sentinel 9999-01-01 and playable stream)",
+            items.Count,
+            needsFix.Count,
+            nullCount,
+            sentinelCount);
 
         if (needsFix.Count == 0)
         {
@@ -66,7 +91,7 @@ public sealed class FixEndDateTask : IScheduledTask, IConfigurableScheduledTask
                 break;
             }
 
-            item.EndDate = item.DateCreated;
+            item.EndDate = ResolveFixedEndDate(item);
             fixedCount++;
         }
 
@@ -80,6 +105,17 @@ public sealed class FixEndDateTask : IScheduledTask, IConfigurableScheduledTask
         _logger.LogInformation("FixEndDate completed. Fixed {Count} item(s)", fixedCount);
         progress.Report(100);
     }
+
+    private static bool IsSentinelEndDate(DateTime? endDate) =>
+        endDate.HasValue && endDate.Value.Year >= 9999;
+
+    private static bool IsHttpStream(BaseItem item) =>
+        !string.IsNullOrEmpty(item.Path)
+        && (item.Path.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || item.Path.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+
+    private static DateTime ResolveFixedEndDate(BaseItem item) =>
+        item.EndDate is null ? item.DateCreated : item.PremiereDate!.Value;
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
     {
