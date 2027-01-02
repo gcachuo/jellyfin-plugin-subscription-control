@@ -230,4 +230,152 @@ public class FixEndDateTaskTests
         triggers[0].Type.Should().Be(TaskTriggerInfoType.IntervalTrigger);
         triggers[0].IntervalTicks.Should().Be(TimeSpan.FromHours(6).Ticks);
     }
+
+    /// <summary>
+    /// Test ID: FED-008
+    /// Given: A Gelato stub and its HTTP stream sharing PresentationUniqueKey, both with EndDate=9999-01-01 and past PremiereDate
+    /// When: ExecuteAsync is called
+    /// Then: Both items have EndDate updated to PremiereDate
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SentinelItemsWithPlayableStreamAndPastPremiere_SetsEndDateToPremiereDate()
+    {
+        // Arrange
+        var sentinel = new DateTime(9999, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var premiere = DateTime.UtcNow.AddDays(-16);
+        const string sharedKey = "f0c10df13124c78c7293bd04b3a3f34f";
+
+        var stub = new Video
+        {
+            Id = Guid.NewGuid(),
+            Name = "Avengers: Doomsday",
+            Path = "gelato://stub/tmdb:1003596",
+            PresentationUniqueKey = sharedKey,
+            PremiereDate = premiere,
+            EndDate = sentinel,
+            DateCreated = DateTime.UtcNow
+        };
+        var stream = new Video
+        {
+            Id = Guid.NewGuid(),
+            Name = "Avengers: Doomsday",
+            Path = "http://localhost:4001/api/v1/debrid/playback/test.mkv",
+            PresentationUniqueKey = sharedKey,
+            PremiereDate = premiere,
+            EndDate = sentinel,
+            DateCreated = DateTime.UtcNow
+        };
+
+        _libraryManagerMock
+            .Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>(), It.IsAny<bool>()))
+            .Returns(new List<BaseItem> { stub, stream });
+
+        // Act
+        await _task.ExecuteAsync(new Progress<double>(), CancellationToken.None);
+
+        // Assert
+        stub.EndDate.Should().Be(premiere);
+        stream.EndDate.Should().Be(premiere);
+        _libraryManagerMock.Verify(
+            m => m.UpdateItemsAsync(
+                It.Is<IReadOnlyList<BaseItem>>(l => l.Count == 2 && l.Contains(stub) && l.Contains(stream)),
+                It.IsAny<BaseItem>(),
+                It.IsAny<ItemUpdateType>(),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    /// <summary>
+    /// Test ID: FED-009
+    /// Given: A Gelato stub with EndDate=9999-01-01 and past PremiereDate but NO playable HTTP stream
+    /// When: ExecuteAsync is called
+    /// Then: EndDate sentinel is preserved and UpdateItemsAsync is not called
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SentinelStubWithoutPlayableStream_DoesNotModify()
+    {
+        // Arrange
+        var sentinel = new DateTime(9999, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var stub = new Video
+        {
+            Id = Guid.NewGuid(),
+            Name = "Stub Without Stream",
+            Path = "gelato://stub/tmdb:123456",
+            PresentationUniqueKey = "key-no-stream",
+            PremiereDate = DateTime.UtcNow.AddDays(-10),
+            EndDate = sentinel,
+            DateCreated = DateTime.UtcNow
+        };
+
+        _libraryManagerMock
+            .Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>(), It.IsAny<bool>()))
+            .Returns(new List<BaseItem> { stub });
+
+        // Act
+        await _task.ExecuteAsync(new Progress<double>(), CancellationToken.None);
+
+        // Assert
+        stub.EndDate.Should().Be(sentinel);
+        _libraryManagerMock.Verify(
+            m => m.UpdateItemsAsync(
+                It.IsAny<IReadOnlyList<BaseItem>>(),
+                It.IsAny<BaseItem>(),
+                It.IsAny<ItemUpdateType>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    /// <summary>
+    /// Test ID: FED-010
+    /// Given: A Gelato stub and HTTP stream with EndDate=9999-01-01 and FUTURE PremiereDate
+    /// When: ExecuteAsync is called
+    /// Then: EndDate sentinel is preserved and UpdateItemsAsync is not called
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SentinelItemsWithFuturePremiere_DoesNotModify()
+    {
+        // Arrange
+        var sentinel = new DateTime(9999, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var futurePremiere = DateTime.UtcNow.AddDays(30);
+        const string sharedKey = "key-future";
+
+        var stub = new Video
+        {
+            Id = Guid.NewGuid(),
+            Name = "Future Movie",
+            Path = "gelato://stub/tmdb:999999",
+            PresentationUniqueKey = sharedKey,
+            PremiereDate = futurePremiere,
+            EndDate = sentinel,
+            DateCreated = DateTime.UtcNow
+        };
+        var stream = new Video
+        {
+            Id = Guid.NewGuid(),
+            Name = "Future Movie",
+            Path = "https://example.com/future.mkv",
+            PresentationUniqueKey = sharedKey,
+            PremiereDate = futurePremiere,
+            EndDate = sentinel,
+            DateCreated = DateTime.UtcNow
+        };
+
+        _libraryManagerMock
+            .Setup(m => m.GetItemList(It.IsAny<InternalItemsQuery>(), It.IsAny<bool>()))
+            .Returns(new List<BaseItem> { stub, stream });
+
+        // Act
+        await _task.ExecuteAsync(new Progress<double>(), CancellationToken.None);
+
+        // Assert
+        stub.EndDate.Should().Be(sentinel);
+        stream.EndDate.Should().Be(sentinel);
+        _libraryManagerMock.Verify(
+            m => m.UpdateItemsAsync(
+                It.IsAny<IReadOnlyList<BaseItem>>(),
+                It.IsAny<BaseItem>(),
+                It.IsAny<ItemUpdateType>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
 }
